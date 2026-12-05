@@ -3,7 +3,7 @@
 // with the cached copy offline. TMDB posters are cached first, up to a limit.
 // Bump VERSION when shipping changes to the shell.
 
-const VERSION = 'v7';
+const VERSION = 'v8';
 const SHELL = `mt-shell-${VERSION}`;
 const IMAGES = 'mt-images-v1';
 const MAX_IMAGES = 500;
@@ -12,7 +12,7 @@ const SHELL_FILES = [
     './', 'index.html', 'style.css', 'firebase-config.js', 'manifest.json', 'icons/icon-192.png', 'icons/apple-touch-icon.png',
     'js/app.js', 'js/config.js', 'js/store.js', 'js/services.js', 'js/api.js', 'js/cache.js', 'js/actions.js', 'js/ui.js', 'js/components.js', 'js/firebase.js',
     'js/lib/dates.js', 'js/lib/format.js', 'js/lib/normalize.js', 'js/lib/titles.js', 'js/lib/discover.js', 'js/lib/stats.js',
-    'js/views/home.js', 'js/views/discover.js', 'js/views/search.js', 'js/views/lists.js', 'js/views/stats.js', 'js/views/settings.js', 'js/views/title.js',
+    'js/views/home.js', 'js/views/discover.js', 'js/views/search.js', 'js/views/lists.js', 'js/views/stats.js', 'js/views/settings.js', 'js/views/title.js', 'js/panel.js',
     'js/sheets/logWatch.js',
 ];
 

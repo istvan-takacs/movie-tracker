@@ -8,6 +8,8 @@ import { keyOf } from './normalize.js';
  * When a title is (or was) available to you.
  * kind: 'out' (watchable now), 'soon' (a date is set), 'unknown' (no date).
  */
+const CINEMA_RUN_DAYS = 120;
+
 export function releaseState(meta, now = new Date()) {
     const today = isoDay(now);
     if (!meta) return { kind: 'unknown', date: null };
@@ -21,7 +23,10 @@ export function releaseState(meta, now = new Date()) {
     }
     const dates = [meta.cinemaDate, meta.digitalDate, meta.releaseDate].filter(Boolean).sort();
     const past = dates.filter((d) => d <= today);
-    if (past.length) return { kind: 'out', date: past[past.length - 1], inCinemas: meta.cinemaDate && meta.cinemaDate <= today && (!meta.digitalDate || meta.digitalDate > today) };
+    // a cinema run ends with the digital release, or after 120 days when TMDB has no digital date
+    const inCinemas = !!meta.cinemaDate && meta.cinemaDate <= today
+        && (meta.digitalDate ? meta.digitalDate > today : daysBetween(meta.cinemaDate, today) <= CINEMA_RUN_DAYS);
+    if (past.length) return { kind: 'out', date: past[past.length - 1], inCinemas };
     if (dates.length) return { kind: 'soon', date: dates[0], cinema: dates[0] === meta.cinemaDate };
     return { kind: 'unknown', date: null };
 }

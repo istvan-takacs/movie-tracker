@@ -13,6 +13,7 @@ import lists from './views/lists.js';
 import stats from './views/stats.js';
 import settings from './views/settings.js';
 import title from './views/title.js';
+import { initPanel, paintPanel } from './panel.js';
 
 const ROUTES = [
     [/^\/?$/, home],
@@ -37,6 +38,7 @@ function resolve() {
 
 const root = document.getElementById('view');
 const tabs = document.querySelector('.tabs');
+initPanel();
 let current = null;
 
 function paint(route, { keepScroll = false } = {}) {
@@ -50,6 +52,7 @@ function paint(route, { keepScroll = false } = {}) {
         else a.removeAttribute('aria-current');
     });
     if (keepScroll) window.scrollTo(0, y);
+    paintPanel(route.view.tab);
 }
 
 let pendingRerender = false;

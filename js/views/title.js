@@ -294,4 +294,12 @@ export default {
     },
 };
 
-export { toast, capitalise };
+export { toast, capitalise, metaFor, kindTag, metaLine, ticketLine };
+
+/** For the desktop side panel: fetch full details unless a fresh copy is here. */
+export function loadFor(key) {
+    const f = fetched.get(key);
+    if (!f || f.partial || Date.now() - (f.at || 0) > 3600000) load(key, () => window.dispatchEvent(new Event('mt:rerender')));
+}
+export const omdbFor = (key) => ratings.get(key);
+

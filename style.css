@@ -509,6 +509,30 @@ body[data-view=discover] .toast { bottom: calc(182px + var(--safe-bottom)); }
     #sheet-host.show .sheet { transform: none; }
     .sheet-tall { height: 100dvh; }
 }
+/* ─── Desktop side panel (the selected title, beside the list) ──── */
+.panel { display: none; }
+@media (min-width: 1200px) {
+    .app:has(.panel:not([hidden])) { grid-template-columns: 240px minmax(0, 1fr) 380px; }
+    .panel:not([hidden]) { display: flex; flex-direction: column; position: sticky; top: 0; height: 100dvh; overflow-y: auto; background: var(--surface); border-left: 1px solid var(--line); }
+    .panel-hero {
+        position: relative; min-height: 260px; padding: 28px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: flex-end; gap: 10px; color: #fff;
+        background: linear-gradient(180deg, rgba(17, 16, 16, .1) 0%, rgba(17, 16, 16, .7) 60%, #111010 100%), var(--hero-img, none) center top / cover no-repeat, linear-gradient(180deg, var(--tint, #2f7186) 0%, #111010 100%);
+    }
+    .panel-close { position: absolute; top: 16px; right: 16px; }
+    .panel-title { font-size: 48px; line-height: .88; overflow-wrap: anywhere; }
+    .panel-hero .hero-meta { font-size: 14px; font-weight: 500; color: rgba(255, 255, 255, .88); }
+    .panel-body { padding: 20px 28px 28px; display: flex; flex-direction: column; gap: 18px; flex: 1; }
+    .panel-body .ticket { align-self: flex-start; margin-left: 0; }
+    .panel-scores { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 12px 0; }
+    .panel-scores .score-n { font-size: 36px; }
+    .panel-scores .score-l { font-size: 13px; }
+    .panel-story { margin: 0; font-size: 15px; line-height: 1.55; }
+    .panel-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: auto; }
+    .panel-list { align-self: center; }
+    #view a.selected .tile-poster { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+    #view a.selected:not(.tile) { background: var(--surface); }
+    .has-panel .toast { right: 412px; }
+}
 @media (hover: hover) {
     a:hover, .btn:hover { opacity: .88; }
 }

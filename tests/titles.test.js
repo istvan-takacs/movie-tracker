@@ -74,3 +74,10 @@ test('migration never drops a first-version document', () => {
 test('days on list', () => {
     assert.equal(daysOnList({ addedAt: '2026-11-02T10:00:00Z' }, now), 33);
 });
+
+test('a cinema run ends after 120 days when there is no digital date', () => {
+    const now = new Date('2026-12-05T12:00:00Z');
+    assert.equal(releaseState({ mediaType: 'movie', cinemaDate: '1999-11-12', releaseDate: '1999-11-12' }, now).inCinemas, false);
+    assert.equal(releaseState({ mediaType: 'movie', cinemaDate: '2026-11-01', releaseDate: '2026-11-01' }, now).inCinemas, true);
+    assert.equal(releaseState({ mediaType: 'movie', cinemaDate: '2026-11-01', digitalDate: '2026-12-01' }, now).inCinemas, false);
+});
