@@ -1,12 +1,11 @@
 {
   "name": "Movie Tracker",
   "short_name": "Movies",
-  "description": "Track upcoming theatrical and streaming releases",
-  "start_url": ".",
+  "description": "Track films and series: what is coming out, what to watch next and what you watched.",
+  "start_url": "./#/",
   "display": "standalone",
-  "background_color": "#1E1E1E",
-  "theme_color": "#62325e",
-  "orientation": "portrait",
+  "background_color": "#111010",
+  "theme_color": "#111010",
   "scope": ".",
   "icons": [
     {
