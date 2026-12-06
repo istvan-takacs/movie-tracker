@@ -72,13 +72,22 @@ export function restore(meta) {
     change(meta.key, { status: null, decidedAt: new Date().toISOString() }, `${meta.title} can appear in Discover again.`);
 }
 
+/** A watch id that no other watch of this title has, even two logged in the same millisecond. */
+function newWatchId(watches = []) {
+    const taken = new Set(watches.map((w) => w.id));
+    const base = `w${Date.now().toString(36)}`;
+    let id = base;
+    for (let n = 2; taken.has(id); n++) id = `${base}-${n}`;
+    return id;
+}
+
 /**
  * Log a watch: { watchedAt: 'YYYY-MM-DD', rating: 1–10 | null, where, rewatch, note }.
  * Saving takes the title off the watchlist.
  */
 export function logWatch(meta, w) {
     const doc = get(meta.key);
-    const watch = { id: `w${Date.now().toString(36)}`, watchedAt: w.watchedAt || isoDay(), rating: w.rating || null, where: w.where || null, rewatch: !!w.rewatch, note: w.note?.trim() || null, loggedAt: new Date().toISOString() };
+    const watch = { id: newWatchId(doc?.watches), watchedAt: w.watchedAt || isoDay(), rating: w.rating || null, where: w.where || null, rewatch: !!w.rewatch, note: w.note?.trim() || null, loggedAt: new Date().toISOString() };
     const watches = [...(doc?.watches || []), watch];
     const patch = { ...base(meta), status: 'watched', watches, rating: w.rating || doc?.rating || null, addedAt: doc?.addedAt || watch.loggedAt };
     if (meta.mediaType === 'tv' && !w.rewatch) patch.finishedAt = watch.watchedAt;
@@ -106,32 +115,54 @@ export function markNextEpisode(meta) {
     if (next) setProgress(meta, next);
 }
 
-/** Fetch fresh details for a saved title and note a moved release date. */
-export async function refreshMeta(key) {
+/** Fetch fresh details for a saved title and note a moved release date. Returns { meta, moved }. */
+export async function refreshMeta(key, { fresh = false } = {}) {
     const doc = get(key);
     if (!doc) return null;
-    const meta = await details(doc.mediaType, doc.tmdbId, region());
+    const meta = await details(doc.mediaType, doc.tmdbId, region(), { fresh });
     if (!meta) return null;
     const patch = { meta: metaOf(meta), metaFetchedAt: new Date().toISOString() };
     const before = doc.meta?.releaseDate, after = meta.releaseDate;
-    if (doc.status === 'watchlist' && before && after && before !== after && doc.meta?.providersRegion === meta.providersRegion) {
-        patch.dateChange = { from: before, to: after, at: new Date().toISOString() };
-    }
+    const moved = doc.status === 'watchlist' && before && after && before !== after && doc.meta?.providersRegion === meta.providersRegion;
+    if (moved) patch.dateChange = { from: before, to: after, at: new Date().toISOString() };
     store.save(C, key, patch);
-    return meta;
+    return { meta, moved: !!moved };
 }
 
-/** Refresh saved titles whose details are missing or older than a week, a few at a time. */
+/** Titles whose dates still matter: your watchlist, and series you watch. Watched films keep the details they have. */
+const followed = () => [...store.titles.values()]
+    .filter((t) => t.status === 'watchlist' || (t.mediaType === 'tv' && (t.status === 'watched' || t.progress) && t.status !== 'passed'))
+    .sort((a, b) => (a.status === 'watchlist' ? -1 : 1) - (b.status === 'watchlist' ? -1 : 1));
+
+/** Refresh followed titles whose details are missing or older than a week (at start-up). */
 export async function refreshStale({ limit = 40 } = {}) {
     const week = Date.now() - 7 * 86400000;
-    const stale = [...store.titles.values()]
-        .filter((t) => t.status && t.status !== 'passed')
+    const stale = followed()
         .filter((t) => !t.metaFetchedAt || Date.parse(t.metaFetchedAt) < week || t.meta?.providersRegion !== region())
-        .sort((a, b) => (a.status === 'watchlist' ? -1 : 1) - (b.status === 'watchlist' ? -1 : 1))
         .slice(0, limit);
     for (const t of stale) {
         try { await refreshMeta(t.key); } catch (e) { if (e.kind === 'network') break; }
     }
+}
+
+/**
+ * Pull to refresh: ask TMDB again about every followed title, skipping the cache.
+ * Returns { checked, moved, failed, offline }.
+ */
+export async function refreshFollowed({ limit = 80 } = {}) {
+    const list = followed().slice(0, limit);
+    let checked = 0, moved = 0, failed = 0, offline = false;
+    // api.js runs six requests at a time, so these queue rather than flood
+    await Promise.all(list.map(async (t) => {
+        try {
+            const r = await refreshMeta(t.key, { fresh: true });
+            if (r) { checked++; if (r.moved) moved++; }
+        } catch (e) {
+            failed++;
+            if (e.kind === 'network') offline = true;
+        }
+    }));
+    return { checked, moved, failed, offline, total: list.length };
 }
 
 export function dismissDateChange(key) {
@@ -232,7 +263,8 @@ export function importTitles(docs) {
 }
 
 export function exportAll() {
-    const data = { app: 'Movie Tracker', version: 2, exportedAt: new Date().toISOString(), settings: store.settings, titles: [...store.titles.values()] };
+    const { calendarToken: _private, ...settings } = store.settings;
+    const data = { app: 'Movie Tracker', version: 2, exportedAt: new Date().toISOString(), settings, titles: [...store.titles.values()] };
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);

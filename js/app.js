@@ -2,9 +2,9 @@
 
 import { firebaseConfig } from './config.js';
 import { store, firestoreBackend, previewBackend } from './store.js';
-import { services } from './services.js';
+import { session } from './session.js';
 import { onSourceStatus, pruneCache, clearCaches } from './api.js';
-import { migrateLegacy, refreshStale, importTitles } from './actions.js';
+import { migrateLegacy, refreshStale, importTitles, addToWatchlist, removeFromWatchlist } from './actions.js';
 import { closeSheet, toast, morph } from './ui.js';
 import home from './views/home.js';
 import discover from './views/discover.js';
@@ -12,8 +12,10 @@ import search from './views/search.js';
 import lists from './views/lists.js';
 import stats from './views/stats.js';
 import settings from './views/settings.js';
-import title from './views/title.js';
+import reminders from './views/reminders.js';
+import title, { metaFor } from './views/title.js';
 import { initPanel, paintPanel } from './panel.js';
+import { initLongPress } from './longpress.js';
 
 const ROUTES = [
     [/^\/?$/, home],
@@ -23,6 +25,7 @@ const ROUTES = [
     [/^\/lists\/(watched|passed)$/, lists, (m) => ({ list: m[1] })],
     [/^\/stats$/, stats],
     [/^\/settings$/, settings],
+    [/^\/settings\/reminders$/, reminders],
     [/^\/title\/((?:movie|tv)_\d+)$/, title, (m) => ({ key: m[1] })],
 ];
 
@@ -40,6 +43,13 @@ const root = document.getElementById('view');
 const tabs = document.querySelector('.tabs');
 initPanel();
 let current = null;
+
+// Long-press any poster to put the title on your watchlist, or take it off (with Undo).
+initLongPress(root, (key) => {
+    const m = metaFor(key);
+    if (!m) return;
+    if (store.get('titles', key)?.status === 'watchlist') removeFromWatchlist(m); else addToWatchlist(m);
+});
 
 function paint(route, { keepScroll = false } = {}) {
     const y = window.scrollY;
@@ -104,6 +114,16 @@ for (const type of ['click', 'change', 'input']) {
     });
 }
 
+// "/" jumps to Search with the field ready (desktop keyboards).
+document.addEventListener('keydown', (e) => {
+    if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
+    if (e.target.closest?.('input, textarea, select, [contenteditable]') || document.body.classList.contains('sheet-open')) return;
+    e.preventDefault();
+    const focus = () => { const input = document.getElementById('search-input'); input?.focus(); input?.select(); };
+    if (current?.view === search) focus();
+    else { location.hash = '#/search'; setTimeout(focus, 120); }
+});
+
 // "Back" goes back when you came from inside the app; otherwise it follows its link.
 // Each history entry records how deep into the app it is.
 let depth = 0;
@@ -122,6 +142,11 @@ function applyTheme() {
     document.querySelector('meta[name=theme-color]')?.setAttribute('content', dark ? '#111010' : '#ffffff');
 }
 matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', applyTheme);
+
+// The app icon's number (titles out today, set by a notification) clears once you look.
+const clearBadge = () => { if (document.visibilityState === 'visible') navigator.clearAppBadge?.().catch(() => null); };
+clearBadge();
+document.addEventListener('visibilitychange', clearBadge);
 
 let wasLoaded = false;
 let bootTimerOff = () => {};
@@ -163,8 +188,9 @@ store.onError((err) => toast(err?.code === 'permission-denied' ? 'That change wa
 async function bootFirebase() {
     const { initFirebase } = await import('./firebase.js');
     const fb = await initFirebase(firebaseConfig);
-    services.mode = 'firebase';
-    services.signIn = async () => {
+    session.mode = 'firebase';
+    session.idToken = () => fb.auth.currentUser?.getIdToken();
+    session.signIn = async () => {
         const result = await fb.signIn();
         if (result?.existing) {
             // that Google account already has lists: keep what this phone had too
@@ -175,12 +201,12 @@ async function bootFirebase() {
             const n = importTitles(mine);
             toast(n ? `Signed in. Added ${n} ${n === 1 ? 'title' : 'titles'} from this phone.` : 'Signed in.');
         } else if (result?.user) {
-            services.user = result.user;
+            session.user = result.user;
             toast('Signed in. Your lists are backed up to your Google account.');
             window.dispatchEvent(new Event('mt:rerender'));
         }
     };
-    services.signOut = async () => {
+    session.signOut = async () => {
         await clearCaches().catch(() => null);
         try { for (const k of Object.keys(localStorage)) if (k.startsWith('mt-')) localStorage.removeItem(k); } catch { /* blocked */ }
         await fb.signOut();
@@ -192,7 +218,7 @@ async function bootFirebase() {
             if (error) showBootError();
             return;
         }
-        services.user = user;
+        session.user = user;
         if (store.uid === user.uid) return;
         wasLoaded = false;
         store.loaded = false;
@@ -201,9 +227,9 @@ async function bootFirebase() {
 }
 
 async function bootPreview() {
-    services.mode = 'preview';
+    session.mode = 'preview';
     const backend = previewBackend();
-    services.resetPreview = () => { backend.reset(); location.hash = '#/'; location.reload(); };
+    session.resetPreview = () => { backend.reset(); location.hash = '#/'; location.reload(); };
     await store.attach(backend);
 }
 

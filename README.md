@@ -29,6 +29,43 @@ the new paths are refused.
 On first launch, the app copies documents from the first version
 (`users/{uid}/movies/*`) into `titles` once. The old documents are left in place.
 
+## Release reminders (Worker)
+
+`worker/` is a Cloudflare Worker that serves the subscribed release calendar
+(`/cal/<private token>.ics`) and, every hour, sends notifications to each
+device whose local time is 9 in the morning. It reads Firestore as a service
+account; `users/{uid}/movies` and other lists are never written.
+
+One-time setup:
+
+1. Make the notification signing keys (writes the public key into
+   `worker/wrangler.toml` and `js/config.js`, the private key into the
+   gitignored `worker/.dev.vars`):
+
+   ```bash
+   node worker/scripts/vapid-keys.mjs
+   ```
+
+2. In the Firebase console for `movie-tracker-19d76`: Project settings →
+   Service accounts → Generate new private key. Keep the JSON file out of the
+   repository. Then, from `worker/`:
+
+   ```bash
+   npx wrangler secret put FIREBASE_SA_EMAIL      # client_email from the JSON file
+   npx wrangler secret put FIREBASE_SA_KEY        # private_key from the JSON file
+   grep '^VAPID_PRIVATE_KEY=' .dev.vars | cut -d= -f2- | npx wrangler secret put VAPID_PRIVATE_KEY
+   npx wrangler deploy
+   ```
+
+3. Deploy `firestore.rules` (they allow `calendars/*` and `pushSubscriptions/*`).
+
+4. Check `https://movie-tracker.<you>.workers.dev/health` says
+   `"calendar": true, "notifications": true`, and that `workerUrl` in
+   `js/config.js` matches.
+
+On iPhone, notifications work only when the app is opened from the Home Screen
+(iOS 16.4 or later).
+
 ## Structure
 
 ```

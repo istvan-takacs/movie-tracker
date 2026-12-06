@@ -1,12 +1,27 @@
 rules_version = '2';
-// Each signed-in user (anonymous or Google) can read and write only their own
-// documents: users/{uid}/titles/*, users/{uid}/meta/settings, and the first
-// version's users/{uid}/movies/* (read once for the migration).
-// Paste into Firebase console → Firestore → Rules, or run: firebase deploy --only firestore:rules
 service cloud.firestore {
   match /databases/{database}/documents {
+    // Everything you own lives under your user ID; nobody else can read it.
     match /users/{uid}/{document=**} {
       allow read, write: if request.auth != null && request.auth.uid == uid;
+    }
+    // Private calendar links. The app can create and delete its own; only the
+    // Worker (a service account, which bypasses these rules) can read them.
+    match /calendars/{token} {
+      allow create: if request.auth != null
+                    && request.resource.data.uid == request.auth.uid
+                    && token.size() >= 32;
+      allow delete: if request.auth != null && resource.data.uid == request.auth.uid;
+      allow read, update: if false;
+    }
+    // Devices that receive release notifications; read only by the Worker.
+    match /pushSubscriptions/{id} {
+      allow create, update: if request.auth != null
+                            && request.resource.data.uid == request.auth.uid
+                            && (resource == null || resource.data.uid == request.auth.uid)
+                            && id.size() == 64;
+      allow delete: if request.auth != null && resource.data.uid == request.auth.uid;
+      allow read: if false;
     }
   }
 }

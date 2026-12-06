@@ -1,16 +1,26 @@
 // Home: continue watching, out now on your list, coming soon, date changes,
 // recently watched.
 
-import { html, icon, poster, img, titleColour, initials } from '../ui.js';
+import { html, icon, poster, img, titleColour, initials, toast } from '../ui.js';
 import { store } from '../store.js';
-import { services as svc } from '../services.js';
+import { session } from '../session.js';
 import { sectionHead, statusBanner, metaOf, whereLine, daysToGo, releaseLine, posterTile } from '../components.js';
-import { markNextEpisode, dismissDateChange } from '../actions.js';
+import { markNextEpisode, dismissDateChange, refreshFollowed } from '../actions.js';
+import { pullToRefresh } from '../pull.js';
 import { releaseState, nextEpisodeAfter, episodeAired, episodesBehind, lastWatch } from '../lib/titles.js';
 import { fullDate, isoDay, daysBetween, duration } from '../lib/dates.js';
-import { runtime } from '../lib/format.js';
+import { runtime, plural } from '../lib/format.js';
 
 const titles = () => [...store.titles.values()];
+
+/** Pull to refresh: ask TMDB again about everything you follow, then say what happened. */
+async function refresh() {
+    const r = await refreshFollowed();
+    if (!r.total) toast('Nothing to check yet. Add a film or series to your watchlist first.');
+    else if (r.offline) toast('You are offline. Pull down again when you are back online.');
+    else if (!r.checked) toast('TMDB did not answer. Try again in a moment.');
+    else toast(`Checked ${plural(r.checked, 'title')} for new dates and episodes.${r.moved ? ` ${plural(r.moved, 'release date')} moved: see below.` : ''}`);
+}
 
 function continueWatching() {
     return titles()
@@ -22,7 +32,7 @@ function continueWatching() {
 
 function hero(cw) {
     const today = fullDate(isoDay());
-    const avatar = html`<a class="avatar" href="#/settings" aria-label="Profile and settings">${svc.user && !svc.user.isAnonymous ? initials(svc.user.displayName, 'Me') : icon('settings', 22)}</a>`;
+    const avatar = html`<a class="avatar" href="#/settings" aria-label="Profile and settings">${session.user && !session.user.isAnonymous ? initials(session.user.displayName, 'Me') : icon('settings', 22)}</a>`;
     if (!cw) {
         return html`<section class="hero hero-plain"><div class="hero-top"><span class="eyebrow">${today}</span>${avatar}</div><h1 class="display-xl">Movie<br><span class="accent">Tracker</span></h1></section>`;
     }
@@ -38,7 +48,7 @@ function hero(cw) {
             <span class="tag">Continue watching</span>
             <h1 class="display-xl">${meta.title}</h1>
             <span class="hero-meta">Season ${next.season}, episode ${next.episode}${ep?.name ? ` · “${ep.name}”` : ''}${meta.runtime ? ` · ${runtime(meta.runtime)}` : ''}</span>
-            ${season ? html`<div class="progress"><div class="bar"><span style="width:${Math.round((done / season.episodes) * 100)}%"></span></div><span>${done} of ${season.episodes} episodes in season ${next.season}${behind > 1 ? ` · ${behind} to catch up on` : ''}</span></div>` : ''}
+            ${season ? html`<div class="progress"><div class="bar"><span style="width:${Math.round((done / season.episodes) * 100)}%"></span></div><span>${done} of ${season.episodes} episodes in season ${next.season}${behind > 1 ? ` · ${behind} episodes to catch up on` : ''}</span></div>` : ''}
             <div class="hero-actions"><button type="button" class="btn btn-primary" data-action="nextEpisode" data-key="${t.key}">Mark episode ${next.episode} as watched</button><a class="btn btn-ghost-light" href="#/title/${t.key}">Details</a></div>
         </div>
     </section>`;
@@ -63,6 +73,11 @@ export default {
             ${hero(cw)}
             <div class="stack">
                 ${statusBanner()}
+                ${session.mode === 'firebase' && session.user?.isAnonymous && !empty ? html`<section class="notice warn-notice" aria-label="Account" data-k="account-warning">
+                    <span class="eyebrow accent">Your lists are only on this phone</span>
+                    <span>If Safari's data is cleared, they are gone. Sign in with Google to keep them safe.</span>
+                    <button type="button" class="btn btn-primary btn-sm" data-action="signIn">Sign in with Google</button>
+                </section>` : ''}
                 ${empty ? html`<section class="empty-block"><h2 class="display-md">Find something to watch</h2><p>Swipe through what is new in cinemas and on streaming, or search for a film you have already seen to log it.</p><div class="row-actions"><a class="btn btn-primary" href="#/discover">Open Discover</a><a class="btn btn-outline" href="#/search">Search</a></div></section>` : ''}
                 ${moved.map((t) => {
                     const days = daysBetween(t.dateChange.from, t.dateChange.to);
@@ -84,9 +99,17 @@ export default {
             </div>
         </div>`;
     },
+    mount() {
+        return pullToRefresh(refresh);
+    },
     handlers: {
         nextEpisode(el) { const t = store.get('titles', el.dataset.key); if (t) markNextEpisode(metaOf(t)); },
         dismissMoved(el) { dismissDateChange(el.dataset.key); },
+        async signIn() {
+            try { await session.signIn(); } catch (e) {
+                if (e?.code !== 'auth/popup-closed-by-user' && e?.code !== 'auth/cancelled-popup-request') toast('Sign-in did not finish. Try again.');
+            }
+        },
     },
 };
 

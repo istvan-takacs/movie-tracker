@@ -9,7 +9,7 @@ const COLLECTIONS = ['titles'];
 
 /** Firestore rejects `undefined`; drop it everywhere. */
 export function clean(value) {
-    if (Array.isArray(value)) return value.map(clean);
+    if (Array.isArray(value)) return value.filter((v) => v !== undefined).map(clean);
     if (value && typeof value === 'object' && !(value instanceof Date)) {
         const out = {};
         for (const [k, v] of Object.entries(value)) if (v !== undefined) out[k] = clean(v);
@@ -185,6 +185,9 @@ export function firestoreBackend({ db, fs, uid }) {
             }
         },
         writeSettings: (patch) => fs.setDoc(userDoc('meta', 'settings'), patch, { merge: true }),
+        /** Documents outside users/{uid}: calendar links and notification subscriptions. */
+        setShared: (path, data) => fs.setDoc(fs.doc(db, ...path.split('/')), data),
+        removeShared: (path) => fs.deleteDoc(fs.doc(db, ...path.split('/'))),
         /** Documents saved by the first version of the app. */
         async readLegacy() {
             // from the server, never the offline cache: an empty cache must not look like "nothing to move"

@@ -1,20 +1,34 @@
 // Search: a sticky field at the top. Your own lists match as you type; TMDB is
-// asked 400 ms after typing stops.
+// asked 400 ms after typing stops. With nothing typed it shows your recent
+// searches (kept on this device only) and what is trending this week.
 
 import { html, icon, poster, morph } from '../ui.js';
 import { store } from '../store.js';
-import { search } from '../api.js';
+import { search, trending } from '../api.js';
 import { addToWatchlist, removeFromWatchlist } from '../actions.js';
 import { openLogWatch } from '../sheets/logWatch.js';
 import { metaOf, statusBanner } from '../components.js';
 import { yearOf } from '../lib/dates.js';
 import { remember } from './title.js';
+import { RECENT_MAX, parseRecent, addRecent, normQuery } from '../lib/recent.js';
 
 const SEGS = [['all', 'All'], ['movie', 'Films'], ['tv', 'Series']];
 const S = { q: '', seg: 'all', results: [], total: 0, loading: false, error: null, asked: '' };
 const known = new Map(); // key → list meta, for actions on results
+const touch = () => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+const T = { items: null, failed: false, loading: false }; // trending this week
 
-const norm = (s) => (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+// ─── Recent searches: this device only, newest first (rules in lib/recent.js)
+const RECENT_KEY = 'mt-recent-searches';
+function recentSearches() {
+    try { return parseRecent(localStorage.getItem(RECENT_KEY)); } catch { return []; }
+}
+function saveRecent(list) {
+    try { localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, RECENT_MAX))); } catch { /* storage full or blocked */ }
+}
+const rememberSearch = (q) => saveRecent(addRecent(recentSearches(), q));
+
+const norm = normQuery;
 
 function statusOf(key) {
     const d = store.get('titles', key);
@@ -49,10 +63,40 @@ function localMatches() {
     return [...store.titles.values()].filter((t) => t.status && t.status !== 'passed' && norm(t.meta?.title).includes(q)).map(metaOf).slice(0, 5);
 }
 
+function trendItem(m) {
+    known.set(m.key, m);
+    remember(m);
+    const onList = store.get('titles', m.key)?.status === 'watchlist';
+    return html`<a class="rail-item" href="#/title/${m.key}" data-k="t-${m.key}">${poster(m)}<span class="rail-title">${m.title}</span><span class="row-meta">${[m.mediaType === 'tv' ? 'Series' : 'Film', m.year].filter(Boolean).join(' · ')}</span>${onList ? html`<span class="result-status accent">On your watchlist</span>` : ''}</a>`;
+}
+
+function emptyHtml() {
+    const recent = recentSearches();
+    const segOk = (m) => S.seg === 'all' || m.mediaType === S.seg;
+    const trend = (T.items || []).filter((m) => segOk(m) && store.get('titles', m.key)?.status !== 'passed').slice(0, 12);
+    return html`${recent.length ? html`<section class="recent" aria-label="Recent searches" data-k="recent">
+            <div class="mini-head-row"><h2 class="mini-head">Recent searches</h2><button type="button" class="link-btn" data-action="clearRecent">Clear all</button></div>
+            <ul class="recent-list">${recent.map((q) => html`<li data-k="r-${q}">
+                <button type="button" class="recent-q" data-action="recent" data-q="${q}">${icon('search', 18)}<span>${q}</span></button>
+                <button type="button" class="icon-btn" data-action="forget" data-q="${q}" aria-label="Remove “${q}” from recent searches">${icon('close', 18)}</button>
+            </li>`)}</ul>
+        </section>` : html`<p class="muted center pad-y" data-k="hint">Search for any film or series to add it to your watchlist, or to log one you have already watched.</p>`}
+        <section class="trending" aria-label="Trending this week" data-k="trending" tabindex="-1">
+            <h2 class="mini-head">Trending this week</h2>
+            ${trend.length ? html`<div class="h-scroll trend-rail">${trend.map(trendItem)}</div>${touch() ? html`<p class="muted small">Hold a poster to add it to your watchlist.</p>` : ''}`
+                : T.loading || T.items === null && !T.failed ? html`<p class="muted small pad-y">Loading what people are watching…</p>`
+                : html`<p class="muted small pad-y">${T.failed ? 'Trending titles could not be loaded. Check your connection.' : 'Nothing trending here right now.'}</p>`}
+        </section>`;
+}
+
+async function loadTrending() {
+    if (T.loading || T.items) return;
+    T.loading = true; T.failed = false;
+    try { T.items = await trending(); } catch { T.failed = true; } finally { T.loading = false; update(); }
+}
+
 function resultsHtml() {
-    if (!S.q.trim()) {
-        return html`<p class="muted center pad-y">Search for any film or series to add it to your watchlist, or to log one you have already watched.</p>`;
-    }
+    if (!S.q.trim()) return emptyHtml();
     const segOk = (m) => S.seg === 'all' || m.mediaType === S.seg;
     const local = localMatches().filter(segOk);
     const localKeys = new Set(local.map((m) => m.key));
@@ -108,8 +152,22 @@ export default {
         host = root;
         const input = root.querySelector('#search-input');
         if (!S.q) setTimeout(() => input?.focus({ preventScroll: true }), 50);
+        // Enter (Search on the iPhone keyboard) searches now and closes the keyboard
+        const onEnter = (e) => {
+            if (e.key !== 'Enter' || e.isComposing) return;
+            e.preventDefault();
+            clearTimeout(timer);
+            if (S.q.trim()) { rememberSearch(S.q); run(); }
+            input.blur();
+        };
+        input?.addEventListener('keydown', onEnter);
+        // opening a result keeps the search in your recent searches
+        const onOpen = (e) => { if (S.asked && e.target.closest('#search-results a[href^="#/title/"]')) rememberSearch(S.asked); };
+        root.addEventListener('click', onOpen);
         const off = store.subscribe(() => update());
-        return () => { host = null; off(); clearTimeout(timer); };
+        if (T.failed) T.items = null;
+        loadTrending();
+        return () => { host = null; off(); clearTimeout(timer); input?.removeEventListener('keydown', onEnter); root.removeEventListener('click', onOpen); };
     },
     handlers: {
         type(el) {
@@ -137,5 +195,26 @@ export default {
             if (store.get('titles', m.key)?.status === 'watchlist') removeFromWatchlist(m); else addToWatchlist(m);
         },
         log(el) { const m = known.get(el.dataset.key); if (m) openLogWatch(m); },
+        recent(el) {
+            const q = el.dataset.q;
+            S.q = q;
+            const input = host.querySelector('#search-input');
+            input.value = q;
+            input.blur();
+            host.querySelector('[data-action=clear]').hidden = false;
+            rememberSearch(q);
+            clearTimeout(timer);
+            run();
+        },
+        forget(el) {
+            saveRecent(recentSearches().filter((r) => r !== el.dataset.q));
+            update();
+            (host.querySelector('.recent-q') || host.querySelector('.trending'))?.focus({ preventScroll: true });
+        },
+        clearRecent() {
+            saveRecent([]);
+            update();
+            host.querySelector('.trending')?.focus({ preventScroll: true });
+        },
     },
 };

@@ -22,7 +22,7 @@ test('series release state', () => {
 
 test('where to watch prefers your services', () => {
     const meta = { mediaType: 'movie', releaseDate: '2026-01-01', providers: { stream: [{ id: 1, name: 'Other' }, { id: 8, name: 'Lumen+' }], rent: [], buy: [] } };
-    assert.deepEqual(whereToWatch(meta, [8], now).label, 'On Lumen+, your service');
+    assert.deepEqual(whereToWatch(meta, [8], now).label, 'On Lumen+');
     assert.equal(whereToWatch(meta, [], now).label, 'On Other');
     assert.equal(whereToWatch({ mediaType: 'movie', cinemaDate: '2026-11-27' }, [], now).label, 'In cinemas');
     assert.equal(whereToWatch({ mediaType: 'movie', releaseDate: '2026-01-01', providers: { stream: [], rent: [{ id: 2 }], buy: [] } }, [], now).label, 'Rent or buy');
@@ -80,4 +80,37 @@ test('a cinema run ends after 120 days when there is no digital date', () => {
     assert.equal(releaseState({ mediaType: 'movie', cinemaDate: '1999-11-12', releaseDate: '1999-11-12' }, now).inCinemas, false);
     assert.equal(releaseState({ mediaType: 'movie', cinemaDate: '2026-11-01', releaseDate: '2026-11-01' }, now).inCinemas, true);
     assert.equal(releaseState({ mediaType: 'movie', cinemaDate: '2026-11-01', digitalDate: '2026-12-01' }, now).inCinemas, false);
+});
+
+// ─── Edges ───────────────────────────────────────────────────────────
+test('next episode: skips seasons with no episodes yet, and ends after the last episode', () => {
+    const meta = { seasons: [{ season: 1, episodes: 2 }, { season: 2, episodes: 0 }, { season: 3, episodes: 6 }] };
+    assert.deepEqual(nextEpisodeAfter(meta, { season: 1, episode: 2 }), { season: 3, episode: 1 });
+    assert.equal(nextEpisodeAfter(meta, { season: 3, episode: 6 }), null);
+    assert.equal(nextEpisodeAfter({ seasons: [] }, null), null);
+    assert.deepEqual(nextEpisodeAfter(meta, { season: 1, episode: 9 }), { season: 3, episode: 1 }, 'progress past a season\'s count moves on');
+});
+
+test('episodes behind: none when you are ahead of what has aired, or nothing has aired', () => {
+    const meta = { seasons: [{ season: 1, episodes: 4 }, { season: 2, episodes: 8 }], lastEpisode: { season: 2, episode: 3 } };
+    assert.equal(episodesBehind(meta, { season: 2, episode: 3 }), 0);
+    assert.equal(episodesBehind(meta, { season: 2, episode: 5 }), 0);
+    assert.equal(episodesBehind(meta, null), 7);
+    assert.equal(episodesBehind({ seasons: meta.seasons }, null), 0);
+});
+
+test('a film is out on its digital release day and leaves cinemas that day', () => {
+    const meta = { mediaType: 'movie', cinemaDate: '2026-10-01', digitalDate: '2026-12-06' };
+    const s = releaseState(meta, new Date('2026-12-06T12:00:00'));
+    assert.equal(s.kind, 'out');
+    assert.equal(s.inCinemas, false);
+    assert.equal(releaseState(meta, new Date('2026-12-05T12:00:00')).inCinemas, true);
+});
+
+test('where to watch: rent only, buy only, and nothing known', () => {
+    const base = { mediaType: 'movie', releaseDate: '2020-01-01' };
+    assert.equal(whereToWatch({ ...base, providers: { stream: [], rent: [{ id: 2, name: 'Shop' }], buy: [] } }).label, 'Rent or buy');
+    assert.equal(whereToWatch({ ...base, providers: { stream: [], rent: [], buy: [{ id: 2, name: 'Shop' }] } }).label, 'Buy');
+    assert.equal(whereToWatch(base).label, '');
+    assert.equal(whereToWatch(null).label, '');
 });

@@ -57,12 +57,12 @@ async function fetchJson(url, { timeout = 12000 } = {}) {
 const memory = new Map();
 const inflight = new Map();
 
-/** Fresh for `ttl`, kept (and served when offline) for `keep`. */
-async function cached(key, ttl, fn, { keep = 30 * DAY } = {}) {
+/** Fresh for `ttl`, kept (and served when offline) for `keep`. `force` asks again even when fresh. */
+async function cached(key, ttl, fn, { keep = 30 * DAY, force = false } = {}) {
     const now = Date.now();
     let entry = memory.get(key);
     if (!entry) { entry = await persistentCache.get(key); if (entry) memory.set(key, entry); }
-    if (entry && entry.freshUntil > now) return entry.value;
+    if (entry && entry.freshUntil > now && !force) return entry.value;
     if (inflight.has(key)) return inflight.get(key);
     const p = (async () => {
         try {
@@ -74,7 +74,7 @@ async function cached(key, ttl, fn, { keep = 30 * DAY } = {}) {
             return value;
         } catch (e) {
             if (e instanceof ApiError) setStatus(e.kind === 'network' ? 'offline' : e.kind === 'http' ? status : 'down');
-            if (entry && e instanceof ApiError && e.kind !== 'http') return entry.value; // stale beats nothing
+            if (entry && !force && e instanceof ApiError && e.kind !== 'http') return entry.value; // stale beats nothing (a forced refresh says it failed)
             throw e;
         } finally { inflight.delete(key); }
     })();
@@ -95,7 +95,7 @@ function tmdbUrl(path, params = {}) {
     for (const [k, v] of Object.entries(params)) if (v != null && v !== '') u.searchParams.set(k, v);
     return u.href;
 }
-const tmdb = (path, params, ttl) => cached(`tmdb:${path}?${new URLSearchParams(params)}`, ttl, () => fetchJson(tmdbUrl(path, params)));
+const tmdb = (path, params, ttl, opts) => cached(`tmdb:${path}?${new URLSearchParams(params)}`, ttl, () => fetchJson(tmdbUrl(path, params)), opts);
 
 // ─── Discover ────────────────────────────────────────────────────────
 const SORTS = {
@@ -136,12 +136,18 @@ export async function search(query, page = 1) {
     return { items, total: data.total_results || items.length, totalPages: data.total_pages || 1 };
 }
 
-/** Everything about one title in one request. */
-export async function details(mediaType, id, region = 'GB') {
+/** What people are watching this week, films and series together (the empty Search screen). */
+export async function trending() {
+    const data = await tmdb('/trending/all/week', {}, 6 * HOUR);
+    return (data.results || []).filter((r) => r.media_type === 'movie' || r.media_type === 'tv').map((r) => fromListItem(r)).filter(Boolean);
+}
+
+/** Everything about one title in one request. `fresh` skips the day-long cache (pull to refresh). */
+export async function details(mediaType, id, region = 'GB', { fresh = false } = {}) {
     const append = mediaType === 'tv'
         ? 'aggregate_credits,videos,content_ratings,watch/providers,external_ids'
         : 'credits,videos,release_dates,watch/providers,external_ids';
-    const raw = await tmdb(`/${mediaType === 'tv' ? 'tv' : 'movie'}/${id}`, { append_to_response: append }, DAY);
+    const raw = await tmdb(`/${mediaType === 'tv' ? 'tv' : 'movie'}/${id}`, { append_to_response: append }, DAY, { force: fresh });
     return fromDetails(raw, mediaType, region);
 }
 

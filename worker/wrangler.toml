@@ -1,0 +1,26 @@
+name = "movie-tracker"
+main = "src/index.js"
+compatibility_date = "2026-10-01"
+workers_dev = true      # https://movie-tracker.<you>.workers.dev
+preview_urls = false
+
+[triggers]
+crons = ["0 * * * *"]   # every hour; each device is notified at 9 in the morning its time
+
+[vars]
+FIREBASE_PROJECT_ID = "movie-tracker-19d76"
+# Comma-separated; localhost is for local development.
+ALLOWED_ORIGINS = "https://istvan-takacs.github.io,http://localhost:8001"
+# Links in calendar events and notifications.
+APP_URL = "https://istvan-takacs.github.io/movie-tracker/"
+# TMDB read-only key (public by design; the same one the app uses). Release dates
+# are refreshed from TMDB so reminders stay right when the app is not opened.
+TMDB_API_KEY = "c79a593d431f1406489c49f923bc042e"
+# Filled in by `node worker/scripts/vapid-keys.mjs` (the matching private key is a secret).
+VAPID_PUBLIC_KEY = "BC6dyB4JVK7ug6OX1RwHizK5GJ3gJrCwFKh1Pa_NA8mXPU_uA2iCaOB-pZYOocySudJT-bmrTHZwE2RJ2wufqHI"
+
+# Secrets (never put these in this file):
+#   wrangler secret put FIREBASE_SA_EMAIL   # service account client_email
+#   wrangler secret put FIREBASE_SA_KEY     # service account private_key
+#   wrangler secret put VAPID_PRIVATE_KEY   # from worker/.dev.vars, written by the script
+# For `wrangler dev`, the same keys go in worker/.dev.vars (gitignored).

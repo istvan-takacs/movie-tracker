@@ -142,7 +142,7 @@ function scores(m) {
 function whereChips(m) {
     const p = m.providers;
     const chips = [];
-    for (const s of p?.stream || []) chips.push({ label: services().includes(s.id) ? `${s.name}, your service` : s.name, mine: services().includes(s.id) });
+    for (const s of p?.stream || []) chips.push({ label: s.name, mine: services().includes(s.id) });
     chips.sort((a, b) => b.mine - a.mine);
     if (p?.rent?.length || p?.buy?.length) chips.push({ label: p.rent?.length ? 'Rent or buy' : 'Buy', mine: false });
     return chips.slice(0, 4).map((c) => html`<span class="where-chip${c.mine ? ' mine' : ''}"><span class="dot" aria-hidden="true"></span>${c.label}</span>`);
@@ -200,7 +200,7 @@ function update() {
 
 // ─── Deciding ────────────────────────────────────────────────────────
 
-function decide(kind) {
+function decide(kind, { from = '' } = {}) {
     const item = current();
     if (!item) return;
     const m = full(item);
@@ -210,56 +210,105 @@ function decide(kind) {
     else if (kind === 'pass') { undo = pass(m, { quiet: true }); message = `Passed on ${m.title}.${m.mediaType === 'tv' ? ' You will not see later seasons either.' : ''}`; }
     else { S.skipped.add(m.key); message = `Saved for later: ${m.title}. It comes back next time.`; }
     S.i++; S.more = false;
-    flyOut(kind);
+    flyOut(kind, from);
     update();
+    enterNext();
     enrichAround();
-    toast(message, { undo: () => { undo?.(); S.skipped.delete(m.key); S.i = at; update(); } });
+    toast(message, { undo: () => { undo?.(); S.skipped.delete(m.key); S.i = at; update(); enterNext(); } });
 }
 
-function flyOut(kind) {
+const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/**
+ * The decided card leaves from wherever it is (mid-drag included) while the
+ * next card settles in underneath, so nothing snaps back first.
+ */
+function flyOut(kind, from = '') {
     const el = host?.querySelector('.dcard');
-    if (!el || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    const ghost = el.cloneNode(true);
+    if (!el) return;
+    el.style.transition = 'none';
+    el.style.transform = '';
+    el.dataset.hint = '';
+    if (reducedMotion()) return;
     const r = el.getBoundingClientRect();
-    Object.assign(ghost.style, { position: 'fixed', left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px`, zIndex: 40, pointerEvents: 'none', transition: 'transform .28s ease-in, opacity .28s ease-in' });
+    const ghost = el.cloneNode(true);
+    Object.assign(ghost.style, { position: 'fixed', left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px`, margin: '0', zIndex: 40, pointerEvents: 'none', transform: from, transition: 'none' });
+    ghost.removeAttribute('id');
     document.body.appendChild(ghost);
-    requestAnimationFrame(() => {
-        ghost.style.transform = kind === 'want' ? 'translateX(120%) rotate(12deg)' : kind === 'pass' ? 'translateX(-120%) rotate(-12deg)' : 'translateY(60%) scale(.9)';
-        ghost.style.opacity = '0';
-    });
-    setTimeout(() => ghost.remove(), 320);
+    ghost.scrollTop = el.scrollTop;
+    const to = kind === 'want' ? 'translateX(130%) rotate(14deg)' : kind === 'pass' ? 'translateX(-130%) rotate(-14deg)' : 'translateY(70%) scale(.9)';
+    const anim = ghost.animate([{ transform: from || 'none', opacity: 1 }, { transform: to, opacity: 0 }], { duration: from ? 220 : 300, easing: 'cubic-bezier(.3, .6, .4, 1)', fill: 'forwards' });
+    anim.onfinish = () => ghost.remove();
+    setTimeout(() => ghost.remove(), 600);
 }
+
+/** The next card starts at the top and settles in. */
+function enterNext() {
+    const el = host?.querySelector('.dcard');
+    if (!el) return;
+    el.scrollTop = 0;
+    el.style.transition = '';
+    if (reducedMotion()) return;
+    el.animate([{ transform: 'scale(.96)', opacity: 0.5 }, { transform: 'none', opacity: 1 }], { duration: 240, easing: 'cubic-bezier(.2, .8, .2, 1)' });
+}
+
+const SLOP = 10;          // px of movement before a horizontal drag starts
+const DISTANCE = 110;     // px: far enough to decide on release
+const FLICK = 0.55;       // px per millisecond: fast enough to decide from a short flick
 
 function swipe(root) {
-    let start = null, dx = 0, dragging = false, card = null;
+    let start = null, dx = 0, dragging = false, card = null, frame = 0, samples = [];
+    const paint = () => {
+        frame = 0;
+        if (!card) return;
+        card.style.transform = `translateX(${dx}px) rotate(${dx / 22}deg)`;
+        card.dataset.hint = dx > 60 ? 'want' : dx < -60 ? 'pass' : '';
+    };
     const down = (e) => {
+        if (e.button > 0) return;
         card = e.target.closest('.dcard:not(.dcard-empty)');
         if (!card || e.target.closest('a[href^="http"], button')) { card = null; return; }
-        start = { x: e.clientX, y: e.clientY }; dx = 0; dragging = false;
+        start = { x: e.clientX, y: e.clientY }; dx = 0; dragging = false; samples = [];
     };
     const move = (e) => {
         if (!start || !card) return;
         const x = e.clientX - start.x, y = e.clientY - start.y;
-        if (!dragging && Math.abs(x) > 12 && Math.abs(x) > Math.abs(y) * 1.4) { dragging = true; card.setPointerCapture?.(e.pointerId); }
-        if (!dragging) return;
-        dx = x;
-        card.style.transition = 'none';
-        card.style.transform = `translateX(${dx}px) rotate(${dx / 30}deg)`;
-        card.dataset.hint = dx > 60 ? 'want' : dx < -60 ? 'pass' : '';
+        if (!dragging) {
+            if (Math.abs(y) > SLOP && Math.abs(y) > Math.abs(x)) { start = null; card = null; return; }   // a scroll, not a swipe
+            if (Math.abs(x) < SLOP || Math.abs(x) < Math.abs(y) * 1.2) return;
+            dragging = true;
+            start.x += Math.sign(x) * SLOP;   // begin from zero: no jump when the drag starts
+            card.setPointerCapture?.(e.pointerId);
+            card.style.transition = 'none';
+        }
+        dx = e.clientX - start.x;
+        samples.push({ x: e.clientX, t: e.timeStamp });
+        if (samples.length > 5) samples.shift();
+        if (!frame) frame = requestAnimationFrame(paint);
     };
     const up = (e) => {
-        if (!start || !card) return;
+        if (!start || !card) { start = null; card = null; return; }
+        const el = card;
         const was = dragging;
-        card.style.transition = ''; card.style.transform = ''; card.dataset.hint = '';
-        start = null;
-        if (was) {
-            e.preventDefault();
-            const block = (ev) => { ev.preventDefault(); ev.stopPropagation(); };
-            card.addEventListener('click', block, { capture: true, once: true });
-            setTimeout(() => card?.removeEventListener('click', block, { capture: true }), 50);
-            if (dx > 100) decide('want'); else if (dx < -100) decide('pass');
+        start = null; card = null; dragging = false;
+        if (frame) { cancelAnimationFrame(frame); frame = 0; }
+        if (!was) return;
+        e.preventDefault();
+        const block = (ev) => { ev.preventDefault(); ev.stopPropagation(); };
+        el.addEventListener('click', block, { capture: true, once: true });
+        setTimeout(() => el.removeEventListener('click', block, { capture: true }), 50);
+        const first = samples[0], last = samples[samples.length - 1];
+        const v = first && last && last.t > first.t ? (last.x - first.x) / (last.t - first.t) : 0;
+        const goes = e.type !== 'pointercancel' && (Math.abs(dx) > DISTANCE || (Math.abs(dx) > 40 && Math.abs(v) > FLICK && Math.sign(v) === Math.sign(dx)));
+        if (goes) {
+            decide(dx > 0 ? 'want' : 'pass', { from: `translateX(${dx}px) rotate(${dx / 22}deg)` });
+            return;
         }
-        card = null;
+        // not far enough: spring back
+        el.style.transition = 'transform .32s cubic-bezier(.2, .9, .3, 1.15)';
+        el.style.transform = '';
+        el.dataset.hint = '';
+        setTimeout(() => { el.style.transition = ''; }, 340);
     };
     root.addEventListener('pointerdown', down);
     root.addEventListener('pointermove', move);

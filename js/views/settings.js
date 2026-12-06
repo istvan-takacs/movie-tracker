@@ -2,7 +2,7 @@
 
 import { html, icon, openSheet, toast, img, initials } from '../ui.js';
 import { store } from '../store.js';
-import { services as svc } from '../services.js';
+import { session } from '../session.js';
 import { providerList } from '../api.js';
 import { saveSettings, region, services, exportAll, downloadFirstVersion } from '../actions.js';
 import { backLink } from '../components.js';
@@ -73,8 +73,8 @@ export default {
     hideTabs: true,
     title: () => 'Settings',
     render() {
-        const user = svc.user;
-        const anon = svc.mode === 'firebase' && (!user || user.isAnonymous);
+        const user = session.user;
+        const anon = session.mode === 'firebase' && (!user || user.isAnonymous);
         const titles = [...store.titles.values()];
         const watched = titles.filter((t) => (t.watches || []).length).length;
         const passed = titles.filter((t) => t.status === 'passed').length;
@@ -88,12 +88,12 @@ export default {
                 <p>If you clear Safari's data or lose this phone, your watchlist${watched ? ` and ${plural(watched, 'watched title')}` : ''} are gone. Sign in to back them up and use them on other devices.</p>
                 <button type="button" class="btn btn-primary btn-block" data-action="signIn">Sign in with Google</button>
             </section>` : ''}
-            ${svc.mode === 'firebase' && user && !user.isAnonymous ? html`<section class="account-row" aria-label="Account">
+            ${session.mode === 'firebase' && user && !user.isAnonymous ? html`<section class="account-row" aria-label="Account">
                 <span class="avatar-sq">${initials(user.displayName || user.email, 'Me')}</span>
                 <span class="set-text"><span class="row-title">Signed in with Google</span><span class="row-meta good">Backed up${user.email ? ` · ${user.email}` : ''}</span></span>
                 <button type="button" class="btn btn-sm btn-ghost accent" data-action="signOut">Sign out</button>
             </section>` : ''}
-            ${svc.mode === 'preview' ? html`<section class="warn-block"><h2 class="display-sm accent">Preview mode</h2><p>Lists are saved in this browser only.</p></section>` : ''}
+            ${session.mode === 'preview' ? html`<section class="warn-block"><h2 class="display-sm accent">Preview mode</h2><p>Lists are saved in this browser only.</p></section>` : ''}
 
             <section class="block-sm"><h2 class="h-rule">Where you watch</h2>
                 ${row({ label: 'Country', hint: 'Release dates and services for this country', value: capitalise(regionName(region())), action: 'region' })}
@@ -108,10 +108,14 @@ export default {
                 <p class="muted small">A series you pass on is hidden for good, including every later season.</p>
             </section>
 
-            <section class="block-sm"><h2 class="h-rule">Your data</h2>
+            <section class="block-sm"><h2 class="h-rule">Release reminders</h2>
+                ${row({ label: 'Calendar and notifications', hint: 'Release days for your watchlist and the series you watch', value: store.settings.calendarToken ? 'Calendar on' : '', href: '#/settings/reminders' })}
+            </section>
+
+                        <section class="block-sm"><h2 class="h-rule">Your data</h2>
                 ${row({ label: 'Yearly goal', hint: `Films you want to watch in ${new Date().getFullYear()}`, value: store.settings.goal ? plural(store.settings.goal, 'film') : 'No goal', action: 'goal' })}
                 ${row({ label: 'Export everything as a file', hint: 'Watchlist, watches, ratings and notes', action: 'export' })}
-                ${svc.mode === 'firebase' && store.settings.legacyCount ? row({ label: 'Download your data from the first version', hint: `The ${store.settings.legacyCount} titles the old app saved, exactly as it saved them`, action: 'download-first-version' }) : ''}
+                ${session.mode === 'firebase' && store.settings.legacyCount ? row({ label: 'Download your data from the first version', hint: `The ${store.settings.legacyCount} titles the old app saved, exactly as it saved them`, action: 'download-first-version' }) : ''}
                 ${row({ label: 'Titles you are not interested in', hint: 'Hidden from Discover and Search', value: plural(passed, 'title'), href: '#/lists/passed' })}
             </section>
 
@@ -131,13 +135,13 @@ export default {
         seriesMode(el) { saveSettings({ seriesMode: el.value }); },
         theme(el) { saveSettings({ theme: el.dataset.v === 'system' ? null : el.dataset.v }); },
         async signIn() {
-            try { await svc.signIn(); } catch (e) {
+            try { await session.signIn(); } catch (e) {
                 if (e?.code !== 'auth/popup-closed-by-user' && e?.code !== 'auth/cancelled-popup-request') toast('Sign-in did not finish. Try again.');
             }
         },
         async signOut() {
             if (!confirm('Sign out? This phone will start a new, empty list. Your lists stay in your Google account.')) return;
-            await svc.signOut();
+            await session.signOut();
         },
     },
 };

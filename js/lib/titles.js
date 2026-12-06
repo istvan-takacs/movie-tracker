@@ -38,7 +38,7 @@ export function releaseState(meta, now = new Date()) {
 export function whereToWatch(meta, services = [], now = new Date()) {
     const p = meta?.providers;
     const mine = (p?.stream || []).find((x) => services.includes(x.id));
-    if (mine) return { label: `On ${mine.name}, your service`, mine: true, provider: mine };
+    if (mine) return { label: `On ${mine.name}`, mine: true, provider: mine };
     const state = releaseState(meta, now);
     if (meta?.mediaType === 'movie' && state.inCinemas) return { label: 'In cinemas', mine: false };
     if (p?.stream?.length) return { label: `On ${p.stream[0].name}`, mine: false, provider: p.stream[0] };

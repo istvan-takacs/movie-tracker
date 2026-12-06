@@ -97,9 +97,11 @@ export function ticket(text, cls = '') {
 }
 
 // ─── Toasts ──────────────────────────────────────────────────────────
-// One toast at a time. A toast with Undo stays 10 seconds and pauses while
-// pointed at or focused (WCAG 2.2.1). When a newer toast replaces it, its
-// Undo is kept as `lastUndo` for 10 minutes.
+// One toast at a time. A toast with Undo stays 6 seconds, others 4. A mouse
+// pointing at it, or keyboard focus inside it, pauses the timer; a touch does
+// not (on a phone it used to pause it for good). Close it with the × or by
+// swiping it sideways. When a newer toast replaces it, its Undo is kept as
+// `lastUndo` for 10 minutes.
 let toastTimer = null;
 let current = null;
 export const lastUndo = { message: null, run: null, at: 0 };
@@ -111,22 +113,54 @@ export function toast(message, { undo = null, duration = null } = {}) {
     const entry = { message, undo, used: false };
     current = entry;
     if (undo) Object.assign(lastUndo, { message, run: undo, at: Date.now() });
-    const ms = duration ?? (undo ? 10000 : 5000);
-    host.innerHTML = html`<span class="toast-msg">${message}</span>${undo ? html`<button type="button" class="toast-undo">Undo</button>` : ''}`.toString();
+    const ms = duration ?? (undo ? 6000 : 4000);
+    host.innerHTML = html`<span class="toast-msg">${message}</span>${undo ? html`<button type="button" class="toast-undo">Undo</button>` : ''}<button type="button" class="toast-close" aria-label="Dismiss">${icon('close', 18)}</button>`.toString();
     host.hidden = false;
-    host.classList.add('show');
-    const hide = () => { host.classList.remove('show'); toastTimer = setTimeout(() => { host.hidden = true; }, 250); };
+    host.style.transform = ''; host.style.opacity = '';
+    host.classList.remove('dragging');
+    requestAnimationFrame(() => host.classList.add('show'));
+    const hide = () => {
+        if (current !== entry) return;
+        host.classList.remove('show', 'dragging');
+        host.style.transform = ''; host.style.opacity = '';
+        toastTimer = setTimeout(() => { if (current === entry) host.hidden = true; }, 250);
+    };
     const start = () => { clearTimeout(toastTimer); toastTimer = setTimeout(hide, ms); };
-    host.onpointerenter = host.onfocusin = () => clearTimeout(toastTimer);
-    host.onpointerleave = host.onfocusout = () => { if (current === entry) start(); };
+    host.onpointerenter = (e) => { if (e.pointerType === 'mouse') clearTimeout(toastTimer); };
+    host.onpointerleave = (e) => { if (e.pointerType === 'mouse' && current === entry) start(); };
+    host.onfocusin = () => clearTimeout(toastTimer);
+    host.onfocusout = () => { if (current === entry) start(); };
+    host.querySelector('.toast-close').onclick = () => { clearTimeout(toastTimer); hide(); };
     if (undo) {
         host.querySelector('.toast-undo').onclick = async () => {
             entry.used = true;
             if (lastUndo.run === undo) Object.assign(lastUndo, { message: null, run: null, at: 0 });
+            clearTimeout(toastTimer);
             hide();
             await undo();
         };
     }
+    // swipe sideways (or down) to dismiss
+    let sx = null, sy = 0, moved = 0;
+    host.onpointerdown = (e) => { if (e.target.closest('button')) return; sx = e.clientX; sy = e.clientY; moved = 0; host.setPointerCapture?.(e.pointerId); };
+    host.onpointermove = (e) => {
+        if (sx == null) return;
+        const dx = e.clientX - sx, dy = Math.max(0, e.clientY - sy);
+        moved = Math.max(Math.abs(dx), dy);
+        if (moved < 6) return;
+        clearTimeout(toastTimer);
+        host.classList.add('dragging');
+        host.style.transform = Math.abs(dx) >= dy ? `translateX(${dx}px)` : `translateY(${dy}px)`;
+        host.style.opacity = String(Math.max(0.2, 1 - moved / 200));
+    };
+    host.onpointerup = host.onpointercancel = () => {
+        if (sx == null) return;
+        sx = null;
+        host.classList.remove('dragging');
+        if (moved > 60) { hide(); return; }
+        host.style.transform = ''; host.style.opacity = '';
+        if (moved >= 6) start();
+    };
     start();
 }
 
