@@ -15,11 +15,12 @@ import { importVapidKey, sendPush } from './webpush.js';
 import { upcomingReleases, reminderSettings, notificationFor } from '../../js/lib/reminders.js';
 import { buildIcs, releaseEvent } from '../../js/lib/calendar.js';
 import { addDays } from '../../js/lib/dates.js';
-import { withFreshDates } from './freshDates.js';
+import { withFreshDates, MAX_TITLES } from './freshDates.js';
 
 const TITLE_FIELDS = ['status', 'mediaType', 'meta.title', 'meta.status', 'meta.releaseDate', 'meta.cinemaDate', 'meta.digitalDate', 'meta.firstAirDate', 'meta.nextEpisode', 'progress'];
 const MAX_SUBSCRIPTIONS = 500;
 const SEND_HOUR = 9;
+const MAX_CALLS = 50; // outgoing calls Cloudflare's free plan allows per request or cron run
 
 function json(body, status = 200, headers = {}) {
     return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', ...headers } });
@@ -46,12 +47,12 @@ export function localNow(now, timeZone) {
 }
 
 /** A user's reminder settings and titles, with release dates refreshed from TMDB. */
-async function userData(env, uid, io, { today, cache = null } = {}) {
+async function userData(env, uid, io, { today, limit = MAX_TITLES } = {}) {
     const [settings, saved] = await Promise.all([
         getDoc(env, `users/${uid}/meta/settings`, io),
         listDocs(env, `users/${uid}/titles`, { ...io, fields: TITLE_FIELDS }),
     ]);
-    const titles = await withFreshDates(env, saved.map((t) => ({ ...t, key: t.id })), { region: settings?.region || 'GB', today, fetchImpl: io.fetchImpl, cache });
+    const titles = await withFreshDates(env, saved.map((t) => ({ ...t, key: t.id })), { region: settings?.region || 'GB', today, fetchImpl: io.fetchImpl, limit });
     return { settings: settings || {}, titles };
 }
 
@@ -64,18 +65,22 @@ const titleUrl = (env, key) => `${env.APP_URL || ''}#/${key ? `title/${key}` : '
  * has not been handled today, gets the day's notifications. `deps` are
  * injectable for tests.
  */
-export async function runReminders(env, { now = new Date(), fetchImpl = fetch, send = sendPush, cache = null } = {}) {
+export async function runReminders(env, { now = new Date(), fetchImpl = fetch, send = sendPush } = {}) {
     const io = { fetchImpl, now: now.getTime() };
     const subs = (await listDocs(env, 'pushSubscriptions', io)).slice(0, MAX_SUBSCRIPTIONS);
     const due = subs.map((s) => ({ s, ...localNow(now, s.tz) })).filter((x) => x.hour === SEND_HOUR && x.s.lastSent !== x.day && x.s.uid && x.s.endpoint);
     if (!due.length) return { checked: subs.length, sent: 0, failed: 0 };
     const vapid = await vapidFor(env);
     const users = new Map();
+    // each device needs up to 3 calls (two messages, one save) and each person 2 reads;
+    // refreshing dates gets what is left, so it can never cost anyone their reminder
+    const people = new Set(due.map((x) => x.s.uid)).size;
+    const limit = Math.floor((MAX_CALLS - 4 - due.length * 3 - people * 2) / people);
     let sent = 0, failed = 0;
     for (const { s, day } of due) {
         // one device failing (push service down, a Firestore hiccup) must not stop the rest
         try {
-            if (!users.has(s.uid)) users.set(s.uid, await userData(env, s.uid, io, { today: day, cache }).catch(() => null));
+            if (!users.has(s.uid)) users.set(s.uid, await userData(env, s.uid, io, { today: day, limit }).catch(() => null));
             const data = users.get(s.uid);
             if (!data) { failed++; continue; }
             const prefs = reminderSettings(data.settings);
@@ -106,16 +111,17 @@ export function createHandler({ cache = null, fetchImpl = fetch, now = () => Dat
     async function handleCalendar(env, token) {
         if (!/^[A-Za-z0-9_-]{32,64}$/.test(token)) return new Response('Not found', { status: 404 });
         const cacheKey = new Request(`https://cache.movie-tracker/cal/${await sha256Hex(token)}`);
-        if (cache) { const hit = await cache.match(cacheKey); if (hit) return hit; }
+        if (cache) { const hit = await cache.match(cacheKey).catch(() => null); if (hit) return hit; }
         const io = { fetchImpl, now: now() };
         const ref = await getDoc(env, `calendars/${token}`, io);
         if (!ref?.uid) return new Response('Not found', { status: 404 });
         const today = new Date(now()).toISOString().slice(0, 10);
-        const { settings, titles } = await userData(env, ref.uid, io, { today, cache });
+        const { settings, titles } = await userData(env, ref.uid, io, { today });
         const releases = upcomingReleases(titles, { kinds: reminderSettings(settings).kinds, from: addDays(today, -30), days: 30 + 365 });
         const ics = buildIcs(releases.map((r) => releaseEvent(r, { appUrl: env.APP_URL || '' })), { now: new Date(now()) });
         const response = new Response(ics, { headers: { 'content-type': 'text/calendar; charset=utf-8', 'cache-control': 'max-age=300', 'content-disposition': 'inline; filename="releases.ics"' } });
-        if (cache) await cache.put(cacheKey, response.clone());
+        // caching is a bonus: failing to save must not lose the calendar
+        if (cache) await cache.put(cacheKey, response.clone()).catch((e) => console.warn('calendar_cache', e?.message));
         return response;
     }
 
@@ -158,6 +164,6 @@ export default {
         return createHandler({ cache: caches.default })(request, env, ctx);
     },
     scheduled(event, env, ctx) {
-        ctx.waitUntil(runReminders(env, { now: new Date(event.scheduledTime), cache: caches.default }).then((r) => console.log('reminders', JSON.stringify(r))).catch((e) => console.error('reminders_failed', e)));
+        ctx.waitUntil(runReminders(env, { now: new Date(event.scheduledTime) }).then((r) => console.log('reminders', JSON.stringify(r))).catch((e) => console.error('reminders_failed', e)));
     },
 };

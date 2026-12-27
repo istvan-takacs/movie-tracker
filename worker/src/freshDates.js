@@ -4,11 +4,13 @@
 // its own copy when it opens).
 
 import { fromDetails, parseKey } from '../../js/lib/normalize.js';
-import { addDays } from '../../js/lib/dates.js';
+import { addDays, daysBetween } from '../../js/lib/dates.js';
 
 const TMDB = 'https://api.themoviedb.org/3';
-const CACHE_SECONDS = 12 * 3600;
-const MAX_TITLES = 60;
+// Cloudflare's free plan allows 50 outgoing calls per request, and Cache API
+// calls count too. One call per title, and never more titles than this, leaves
+// room for reading Firestore. Titles past the cap keep the dates the app saved.
+export const MAX_TITLES = 30;
 const DATE_FIELDS = ['releaseDate', 'cinemaDate', 'digitalDate', 'firstAirDate', 'nextEpisode', 'status'];
 
 /** Titles whose dates can still matter: watchlist films not long out, and series you follow that have not ended. */
@@ -24,33 +26,36 @@ export function needsFreshDates(t, today) {
     return following && m.status !== 'Ended' && m.status !== 'Canceled';
 }
 
-async function fetchDetails(env, key, region, { fetchImpl, cache }) {
+async function fetchDetails(env, key, region, fetchImpl) {
     const { mediaType, tmdbId } = parseKey(key);
     const url = `${TMDB}/${mediaType}/${tmdbId}?api_key=${encodeURIComponent(env.TMDB_API_KEY)}${mediaType === 'movie' ? '&append_to_response=release_dates' : ''}`;
-    const cacheKey = new Request(`https://cache.movie-tracker/tmdb/${mediaType}/${tmdbId}`);
-    let raw = null;
-    if (cache) { const hit = await cache.match(cacheKey); if (hit) raw = await hit.json(); }
-    if (!raw) {
-        const res = await fetchImpl(url, { headers: { accept: 'application/json' } });
-        if (!res.ok) return null;
-        raw = await res.json();
-        if (cache) await cache.put(cacheKey, new Response(JSON.stringify(raw), { headers: { 'content-type': 'application/json', 'cache-control': `max-age=${CACHE_SECONDS}` } }));
-    }
-    return fromDetails(raw, mediaType, region);
+    const res = await fetchImpl(url, { headers: { accept: 'application/json' } });
+    return res.ok ? fromDetails(await res.json(), mediaType, region) : null;
+}
+
+/** Days between today and the title's nearest known date; titles with no date come last. */
+function distance(t, today) {
+    const m = t.meta || {};
+    const days = [m.cinemaDate, m.digitalDate, m.releaseDate, m.firstAirDate, m.nextEpisode?.airDate]
+        .map((d) => daysBetween(today, d)).filter((n) => n != null).map(Math.abs);
+    return days.length ? Math.min(...days) : Number.MAX_SAFE_INTEGER;
 }
 
 /**
  * Returns `titles` with fresh date fields for the ones that need them. A title
- * TMDB does not answer for keeps the dates it has.
+ * TMDB does not answer for keeps the dates it has. At most `limit` titles are
+ * asked about, the ones with a date closest to today first.
  */
-export async function withFreshDates(env, titles, { region = 'GB', today, fetchImpl = fetch, cache = null } = {}) {
+export async function withFreshDates(env, titles, { region = 'GB', today, fetchImpl = fetch, limit = MAX_TITLES } = {}) {
     if (!env.TMDB_API_KEY) return titles;
-    const due = titles.filter((t) => needsFreshDates(t, today)).slice(0, MAX_TITLES);
+    const due = titles.filter((t) => needsFreshDates(t, today))
+        .sort((a, b) => distance(a, today) - distance(b, today))
+        .slice(0, Math.max(0, Math.min(limit, MAX_TITLES)));
     const fresh = new Map();
     for (let i = 0; i < due.length; i += 6) {
         await Promise.all(due.slice(i, i + 6).map(async (t) => {
             try {
-                const m = await fetchDetails(env, t.key, region, { fetchImpl, cache });
+                const m = await fetchDetails(env, t.key, region, fetchImpl);
                 if (m) fresh.set(t.key, m);
             } catch { /* keep the saved dates */ }
         }));

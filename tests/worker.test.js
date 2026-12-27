@@ -205,3 +205,52 @@ test('a Firestore outage gives a 500 with a plain message, not a stack trace', a
     assert.equal(res.status, 500);
     assert.deepEqual(await res.json(), { error: 'worker_error', message: 'Something went wrong on the server.' });
 });
+
+// ─── Cloudflare's 50 outgoing calls per request ──────────────────────
+// fetch() and the Cache API share the budget; call 51 throws, as it does live.
+function limited(input) {
+    const { fetchImpl: firestore, writes } = fakeFirestore(input);
+    const seen = { calls: 0, tmdb: [] };
+    const spend = () => { if (++seen.calls > 50) throw new Error('Too many subrequests.'); };
+    const fetchImpl = async (url, init) => {
+        spend();
+        if (!url.startsWith('https://api.themoviedb.org/')) return firestore(url, init);
+        const id = Number(/movie\/(\d+)/.exec(url)[1]);
+        seen.tmdb.push(id);
+        return Response.json({ id, title: `Film ${id}`, release_date: '2026-12-20' });
+    };
+    const cache = { match: async () => { spend(); }, put: async () => { spend(); } };
+    return { fetchImpl, cache, seen, writes, spend };
+}
+const bigList = (n) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`users/u1/titles/movie_${i + 1}`, { status: 'watchlist', mediaType: 'movie', meta: { title: `Film ${i + 1}`, cinemaDate: i === n - 1 ? '2026-12-07' : '2027-03-01' } }]));
+
+test('a long watchlist still gets its calendar within 50 outgoing calls', async () => {
+    const token = 'a'.repeat(43);
+    const { fetchImpl, cache, seen } = limited({ ...bigList(200), [`calendars/${token}`]: { uid: 'u1' }, 'users/u1/meta/settings': {} });
+    const handle = createHandler({ fetchImpl, cache, now: () => Date.parse('2026-12-06T12:00:00Z') });
+    const res = await handle(new Request(`https://w.test/cal/${token}.ics`), { ...(await testEnv()), TMDB_API_KEY: 'k' });
+    assert.equal(res.status, 200);
+    assert.equal((await res.text()).match(/BEGIN:VEVENT/g).length, 200, 'titles past the refresh cap are still in the calendar');
+    assert.ok(seen.calls <= 50, `${seen.calls} calls`);
+    assert.ok(seen.tmdb.includes(200), 'the title released soonest is refreshed, wherever it is in the list');
+});
+
+test('a calendar that cannot be cached is still served', async () => {
+    const token = 'a'.repeat(43);
+    const { fetchImpl } = limited({ ...bigList(2), [`calendars/${token}`]: { uid: 'u1' } });
+    const cache = { match: async () => { throw new Error('no cache'); }, put: async () => { throw new Error('no cache'); } };
+    const origWarn = console.warn; console.warn = () => {};
+    let res;
+    try { res = await createHandler({ fetchImpl, cache, now: () => Date.parse('2026-12-06T12:00:00Z') })(new Request(`https://w.test/cal/${token}.ics`), await testEnv()); } finally { console.warn = origWarn; }
+    assert.equal(res.status, 200);
+});
+
+test('refreshing dates never uses up the calls needed to send reminders', async () => {
+    const devices = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`pushSubscriptions/d${i}`, { uid: 'u1', endpoint: `https://push.example/${i}`, p256dh: 'x', auth: 'y', tz: 'Europe/London' }]));
+    const list = { ...bigList(100), 'users/u1/titles/movie_500': { status: 'watchlist', mediaType: 'movie', meta: { title: 'Out today', cinemaDate: '2026-12-20' } } };
+    const { fetchImpl, seen, writes, spend } = limited({ ...devices, ...list, 'users/u1/meta/settings': { reminders: { day: true, week: true } } });
+    const r = await runReminders({ ...(await testEnv()), TMDB_API_KEY: 'k' }, { now: new Date('2026-12-20T09:05:00Z'), fetchImpl, send: async () => { spend(); return 201; } });
+    assert.equal(r.failed, 0);
+    assert.equal(writes.length, 10, 'every device is handled');
+    assert.ok(seen.calls <= 50, `${seen.calls} calls`);
+});
