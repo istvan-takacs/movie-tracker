@@ -3,7 +3,7 @@
 // with the cached copy offline. TMDB posters are cached first, up to a limit.
 // Bump VERSION when shipping changes to the shell.
 
-const VERSION = 'v11';
+const VERSION = 'v12';
 const SHELL = `mt-shell-${VERSION}`;
 const IMAGES = 'mt-images-v1';
 const MAX_IMAGES = 500;

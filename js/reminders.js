@@ -24,11 +24,22 @@ export function calendarUrl() {
 }
 export const webcalUrl = (url) => url.replace(/^https?:/, 'webcal:');
 
+let making = null; // the link being made, shared so a tap meanwhile does not make a second one
+
 /** Makes the private calendar link if there is none yet. Returns its https address. */
 export async function ensureCalendar() {
     if (store.settings.calendarToken) return calendarUrl();
+    making ??= makeCalendar().finally(() => { making = null; });
+    return making;
+}
+
+async function makeCalendar() {
+    // offline, Firestore would wait without an answer; say so instead
+    if (navigator.onLine === false) throw new Error('offline');
+    const uid = store.uid;
     const token = b64url(crypto.getRandomValues(new Uint8Array(32)));
-    await store.backend.setShared(`calendars/${token}`, { uid: store.uid, createdAt: new Date().toISOString() });
+    await store.backend.setShared(`calendars/${token}`, { uid, createdAt: new Date().toISOString() });
+    if (store.uid !== uid) throw new Error('signed in to another account meanwhile');
     store.saveSettings({ calendarToken: token });
     return calendarUrl();
 }

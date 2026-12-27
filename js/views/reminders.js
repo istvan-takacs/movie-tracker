@@ -66,7 +66,7 @@ export default {
         return html`<div class="page page-settings">${head}
             <section class="block-sm" aria-label="What gets a reminder"><h2 class="h-rule">Remind me about</h2>
                 <div class="check-list">${KINDS.map((k) => html`<label class="check-row"><input type="checkbox" data-action="kind" data-on="change" data-k="${k.id}" ${prefs.kinds[k.id] ? 'checked' : ''}>
-                    <span class="set-text"><span class="row-title">${k.label}</span><span class="row-meta">${k.hint}</span></span><span class="set-value">${plural(counts[k.id], k.unit)}</span></label>`)}</div>
+                    <span class="set-text"><span class="row-title">${k.label}</span><span class="row-meta">${k.hint}</span></span><span class="set-value">${plural(counts[k.id], k.unit, k.unit === 'series' ? 'series' : undefined)}</span></label>`)}</div>
             </section>
 
             <section class="block-sm roomy" aria-label="Calendar"><h2 class="h-rule">In your calendar</h2>
@@ -74,7 +74,9 @@ export default {
                 <div class="next-box">${next
                     ? html`<span class="row-meta">Next in your calendar</span><span class="row-title">${reminderText(next)} · ${fullDate(next.date)}</span>${upcoming.length > 1 ? html`<span class="row-meta">Then ${plural(upcoming.length - 1, 'more release')} in the next 6 months</span>` : ''}`
                     : html`<span class="row-meta">Nothing in the next 6 months yet. Titles you add to your watchlist will appear here.</span>`}</div>
-                <button type="button" class="btn btn-primary btn-block" data-action="subscribe">Subscribe in Calendar</button>
+                ${url // a real link: iPhones ignore a hand-off to Calendar that comes after waiting for the network
+                    ? html`<a class="btn btn-primary btn-block" href="${webcalUrl(url)}">Subscribe in Calendar</a>`
+                    : html`<button type="button" class="btn btn-primary btn-block" data-action="subscribe">Subscribe in Calendar</button>`}
                 <button type="button" class="btn btn-outline btn-block" data-action="copy">${ui.copied ? 'Link copied' : 'Copy the calendar link'}</button>
                 <p class="muted small">The link is private to you. If it is ever shared by mistake, make a new one and the old link stops working.</p>
                 ${url ? html`<button type="button" class="btn btn-ghost accent btn-inline" data-action="replace">Make a new link</button>` : ''}
@@ -87,6 +89,8 @@ export default {
         if (!remindersAvailable()) return;
         // the Worker reads release dates for your country from settings
         if (!store.settings.region) saveSettings({ region: region() });
+        // have the calendar link ready before it is tapped; if this fails, the button tries again and says so
+        ensureCalendar().catch((e) => console.warn('[calendar]', e));
         deviceSubscription().then((s) => { ui.subscribed = !!s; rerender(); }).catch(() => { ui.subscribed = false; });
     },
     handlers: {
@@ -94,6 +98,7 @@ export default {
             const cur = store.settings.reminders || {};
             saveSettings({ reminders: { ...cur, [el.dataset.k]: el.checked } });
         },
+        // only until the link exists
         async subscribe() {
             try { location.href = webcalUrl(await ensureCalendar()); } catch { toast('Could not make the calendar link. Check your connection and try again.'); }
         },
